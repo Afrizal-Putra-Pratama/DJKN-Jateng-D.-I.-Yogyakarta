@@ -1,55 +1,50 @@
-import { NextResponse } from "next/server";
-import { createSessionToken, SESSION_COOKIE_NAME, SESSION_COOKIE_OPTIONS, verifyPortalPin } from "@/lib/auth";
-import { LoginRequestSchema } from "@/lib/schemas";
+import { createHash, randomBytes } from "node:crypto";
+import { NextRequest, NextResponse } from "next/server";
+import { createSessionToken, SESSION_COOKIE_NAME, SESSION_COOKIE_OPTIONS } from "@/lib/auth";
+import { UserRoleSchema } from "@/lib/schemas";
 
-// One bucket per trusted source per worker. Do not trust client-supplied IPs on localhost.
-const failures = new Map<string,{count:number;until:number}>();
-const windowMs = 15 * 60_000;
-const maxFailures = 5;
-const reject = (error:string,status:number,retry?:number) =>
-  NextResponse.json({error},{status,headers:{
-    "Cache-Control":"no-store",...(retry ? {"Retry-After":String(retry)} : {})
-  }});
+const origin=process.env.VERCEL ? "https://djkn-jateng-diy.vercel.app" : "http://127.0.0.1:3210";
+const issuer=process.env.VERCEL ? "https://dashboardup-beta.vercel.app" : "http://127.0.0.1:3211";
+const cookie="kanwil_login";
+const options={...SESSION_COOKIE_OPTIONS,sameSite:"lax" as const,path:"/api/auth/login"};
+const headers={"Cache-Control":"private, no-store","Referrer-Policy":"no-referrer"};
 
-export async function POST(request: Request) {
-  const origin=request.headers.get("origin");
-  const site=request.headers.get("sec-fetch-site");
-  const host=request.headers.get("host");
-  const allowedOrigin=!origin || origin==="https://"+host || origin==="http://"+host;
-  if ((site && site!=="same-origin") || !allowedOrigin ||
-      request.headers.get("content-type")?.split(";")[0].trim()!=="application/json"){
-    return reject("Permintaan tidak valid.",403);
-  }
-  if(Number(request.headers.get("content-length"))>1024) return reject("Permintaan terlalu besar.",413);
+export async function POST(req:NextRequest){
+  const unit=req.nextUrl.searchParams.get("unit") || "";
+  if(req.headers.get("origin")!==origin || !["umum","pkn","kihi","lelang","penilaian"].includes(unit))
+    return new Response(null,{status:403});
+  const verifier=randomBytes(32).toString("base64url");
+  const response=NextResponse.json({challenge:createHash("sha256").update(verifier).digest("base64url")},{headers});
+  response.cookies.set(cookie,verifier+"."+unit+(req.nextUrl.searchParams.has("tab")?".tab":""),{...options,maxAge:120});
+  return response;
+}
 
-  const body=await request.json().catch(()=>null);
-  const key=process.env.VERCEL==="1" ? request.headers.get("x-real-ip") || "unknown" : "local";
-  const now=Date.now();
-  for(const [id,item] of failures) if(item.until<=now) failures.delete(id);
-  if(!failures.has(key) && failures.size>=10000)return reject("Coba lagi nanti.",429,60);
-  const slot=failures.get(key)??{count:0,until:now+windowMs};
-  function locked(){
-    const seconds=Math.max(1,Math.ceil((slot.until-now)/1000));
-    return reject("Terlalu banyak PIN salah. Coba lagi dalam "+Math.ceil(seconds/60)+" menit.",429,seconds);
-  }
-  if(slot.count>=maxFailures)return locked();
-  const parsed=LoginRequestSchema.safeParse(body);
-  const result=parsed.success?verifyPortalPin(parsed.data.pin):null;
-  if(!result?.ok){
-    if(result?.status===500)return reject("Login belum tersedia.",503);
-    slot.count++;
-    if(slot.count===maxFailures)slot.until=now+windowMs;
-    failures.set(key,slot);
-    return slot.count>=maxFailures?locked():reject("PIN akses tidak sesuai.",401);
-  }
-  try{
-    const {token,exp}=createSessionToken(result.role,result.label);
-    const response=NextResponse.json({user:{role:result.role,label:result.label,exp}},
-      {headers:{"Cache-Control":"private, no-store"}});
-    response.cookies.set(SESSION_COOKIE_NAME,token,SESSION_COOKIE_OPTIONS);
-    failures.delete(key);
+export async function GET(req:NextRequest){
+  const [verifier,unit,tab]=(req.cookies.get(cookie)?.value || "").split(".");
+  if(!verifier || !unit)return NextResponse.redirect(origin+"/#dashboard",{status:303,headers});
+  const target=new URL("/",origin);
+  target.searchParams.set(tab==="tab"?"laporan":"buka",unit);
+  target.hash="dashboard";
+  function finish(error?:string){
+    if(error)target.searchParams.set("error",error);
+    const response=NextResponse.redirect(target,{status:303,headers});
+    response.cookies.set(cookie,"",{...options,maxAge:0});
     return response;
-  }catch{
-    return reject("Login belum tersedia.",503);
   }
+  const code=req.nextUrl.searchParams.get("code");
+  const error=req.nextUrl.searchParams.get("error");
+  if(!code)return finish(error==="pin" || error==="locked"?error:"sso");
+  try{
+    const res=await fetch(issuer+"/api/kanwil",{method:"POST",cache:"no-store",redirect:"error",
+      headers:{"Content-Type":"application/json"},body:JSON.stringify({code,verifier}),signal:AbortSignal.timeout(10000)});
+    if(!res.ok)return finish("sso");
+    const {role,label,exp}=await res.json();
+    const remaining=exp-Math.floor(Date.now()/1000);
+    if(!UserRoleSchema.safeParse(role).success || typeof label!=="string" ||
+       !Number.isSafeInteger(exp) || remaining<=0 || remaining>1800)return finish("sso");
+    const {token}=createSessionToken(role,label,exp);
+    const response=finish();
+    response.cookies.set(SESSION_COOKIE_NAME,token,{...SESSION_COOKIE_OPTIONS,maxAge:remaining});
+    return response;
+  }catch{return finish("sso")}
 }

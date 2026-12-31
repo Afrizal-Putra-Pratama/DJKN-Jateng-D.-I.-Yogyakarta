@@ -14,52 +14,12 @@ function getSessionSecret(): string {
   throw new Error("Konfigurasi sesi belum lengkap.");
 }
 
-function sha256Equal(a: string, b: string): boolean {
-  const ha = crypto.createHash("sha256").update(a, "utf8").digest();
-  const hb = crypto.createHash("sha256").update(b, "utf8").digest();
-  return crypto.timingSafeEqual(ha, hb);
-}
-
-export function verifyPortalPin(
-  pin: string
-): { ok: true; role: UserRole; label: string } | { ok: false; status: number; message: string } {
-  const pinTable: Array<{ envVal: string; role: UserRole; label: string }> = [
-    { envVal: process.env.PORTAL_PIN_ADMIN?.trim() ?? "", role: "admin", label: "Admin" },
-    { envVal: process.env.PORTAL_PIN_UMUM?.trim() ?? "", role: "umum", label: "Bagian Umum" },
-    { envVal: process.env.PORTAL_PIN_KIHI?.trim() ?? "", role: "kihi", label: "Bidang KIHI" },
-    { envVal: process.env.PORTAL_PIN_LELANG?.trim() ?? "", role: "lelang", label: "Bidang Lelang" },
-    { envVal: process.env.PORTAL_PIN_PKN?.trim() ?? "", role: "pkn", label: "Bidang PKN" },
-    { envVal: process.env.PORTAL_PIN_KPKNL?.trim() ?? "", role: "kpknl", label: "KPKNL" },
-  ];
-
-  const configured = pinTable.filter((item) => item.envVal.length > 0);
-  if (configured.length === 0) {
-    return {
-      ok: false,
-      status: 500,
-      message: "Konfigurasi PIN server belum diatur.",
-    };
-  }
-
-  for (const entry of configured) {
-    if (sha256Equal(pin, entry.envVal)) {
-      return { ok: true, role: entry.role, label: entry.label };
-    }
-  }
-
-  return {
-    ok: false,
-    status: 401,
-    message: "PIN akses tidak sesuai.",
-  };
-}
-
-export function createSessionToken(role: UserRole, label: string) {
-  const iat = Math.floor(Date.now()/1000);
+export function createSessionToken(role: UserRole, label: string, exp:number) {
+  const iat = exp - SESSION_TTL_SECONDS;
   const payload: SessionUser & {iat:number} = {iat,
     role,
     label,
-    exp: iat + SESSION_TTL_SECONDS,
+    exp,
   };
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
   const sig = crypto

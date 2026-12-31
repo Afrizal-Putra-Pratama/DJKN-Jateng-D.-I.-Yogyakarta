@@ -8,11 +8,3 @@ export interface SessionUser {
   label: string;
   exp: number;
 }
-
-export const LoginRequestSchema = z.object({
-  pin: z
-    .string({ required_error: "PIN wajib diisi." })
-    .trim()
-    .min(4, "PIN minimal 4 karakter.")
-    .max(64, "PIN maksimal 64 karakter."),
-});

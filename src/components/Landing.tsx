@@ -50,13 +50,13 @@ function DatePanel(){
   </div>
 }
 const ids=["umum","pkn","penilaian","lelang","kihi"];
-function UpdateLink(){
-  return <a className="kw-update" href="https://dashboardup-beta.vercel.app/" target="_blank" rel="noopener noreferrer"
+function UpdateLink({sso}:{sso:string}){
+  return <a className="kw-update" href={new URL("/",sso).href} target="_blank" rel="noopener noreferrer"
     title="Update Data di tab baru" aria-label="Update Data">
     <Upload size={17} aria-hidden="true"/><span>Update Data</span>
   </a>
 }
-export function Landing({links}:{links:Links}) {
+export function Landing({links,sso}:{links:Links;sso:string}) {
   const [term,setTerm]=useState("");
   const [active,setActive]=useState("beranda");
   const [user,setUser]=useState("");
@@ -156,11 +156,22 @@ export function Landing({links}:{links:Links}) {
       setUser(who||"");
       if(!who && dialog.current?.classList.contains("report"))dialog.current.close();
     }
-    const requested=ids.indexOf(new URLSearchParams(location.search).get("laporan")||"");
+    const params=new URLSearchParams(location.search);
+    const requested=ids.indexOf(params.get("laporan")||params.get("buka")||"");
     scroll();
     let mounted=true;
     void session().then(()=>{
-      if(mounted && requested>=0){setStandalone(true);void show(requested)}
+      if(mounted && requested>=0){
+        setStandalone(params.has("laporan"));
+        const issue=params.get("error");
+        if(params.has("buka") || issue){
+          history.replaceState(null,"",params.has("laporan")?"/?laporan="+ids[requested]:"/#dashboard");
+          if(!issue)lockOtherTabs();
+        }
+        void show(requested).then(()=>{
+          if(issue)setError(issue==="pin"?"PIN akses tidak sesuai.":issue==="locked"?"Terlalu banyak percobaan. Tunggu 15 menit.":"Login gagal. Silakan coba lagi.");
+        });
+      }
     });
     window.addEventListener("resize",scroll);
     window.addEventListener("scroll",scroll,{passive:true});
@@ -180,21 +191,28 @@ export function Landing({links}:{links:Links}) {
   async function login(e:React.FormEvent<HTMLFormElement>){
     e.preventDefault();
     const form=e.currentTarget;
-    const pin=new FormData(form).get("pin");
-    form.reset();setError("");setMode("wait");
-    const id=++task.current;
+    setError("");
+    const submit=form.querySelector("button")!;
+    submit.disabled=true;
     try{
-      const res=await fetch("/api/auth/login",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({pin})});
-      const data=await res.json();
-      if(id!==task.current)return;
-      if(!res.ok){setError(data.error||"PIN tidak sesuai.");setMode("login");return}
-      lockOtherTabs();setExp(data.user.exp);setUser(data.user.label);await show(index)
-    }catch{if(id===task.current)setMode("error")}
+      const res=await fetch("/api/auth/login?unit="+ids[index]+(standalone?"&tab":""),{method:"POST"});
+      if(!res.ok)throw Error();
+      const {challenge}=await res.json();
+      if(!form.isConnected)return;
+      (form.elements.namedItem("challenge") as HTMLInputElement).value=challenge;
+      form.submit();
+    }catch{submit.disabled=false;setError("Gagal memulai login. Silakan coba lagi.")}
   }
   async function logout(){
     const res=await fetch("/api/auth/logout",{method:"POST"}).catch(()=>null);
     if(!res?.ok){window.alert("Gagal keluar. Periksa koneksi dan coba lagi.");return}
-    lockOtherTabs();setExp(undefined);setUser("");if(dialog.current?.open)setMode("login")
+    lockOtherTabs();setExp(undefined);setUser("");
+    dialog.current?.close();
+    const form=document.createElement("form");
+    form.method="POST";form.action=sso;
+    const field=document.createElement("input");
+    field.type="hidden";field.name="logout";field.value="1";
+    form.append(field);document.body.append(form);form.submit();
   }
   const results=units.map((unit,i)=>({unit,i})).filter(({unit})=>unit.join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   return <div className="kw" ref={root} id="beranda" onClick={navigate}>
@@ -207,7 +225,7 @@ export function Landing({links}:{links:Links}) {
         <a className="kw-home" href="#beranda" aria-current={active==="beranda"?"location":undefined}><Home/>Beranda</a>
         {items.map(([id,title,Icon])=><a key={id} href={"#"+id} aria-current={active===id?"location":undefined}><Icon/>{id==="agenda"?"Agenda":title}</a>)}
       </nav>
-      {user&&<div className="kw-session"><UpdateLink/><button className="kw-out" title="Keluar" onClick={logout} aria-label={"Keluar dari sesi "+user}><LogOut size={17}/><span>Keluar</span></button></div>}
+      {user&&<div className="kw-session"><UpdateLink sso={sso}/><button className="kw-out" title="Keluar" onClick={logout} aria-label={"Keluar dari sesi "+user}><LogOut size={17}/><span>Keluar</span></button></div>}
     </header>
     <main>
       <div className="kw-hero">
@@ -258,7 +276,7 @@ export function Landing({links}:{links:Links}) {
         <div className="kw-tools">
           <div className="kw-report-title"><span>Dashboard</span><b>{units[index][0]}</b></div>
           {mode==="ready"&&<>
-            {user&&<UpdateLink/>}
+            {user&&<UpdateLink sso={sso}/>}
             {!standalone&&<a href={"/?laporan="+ids[index]} target="_blank" rel="noopener noreferrer" title="Buka di tab baru" aria-label="Buka di tab baru"><ExternalLink/></a>}
             <button aria-label={full||expanded?"Kecilkan":"Layar penuh"} title={full||expanded?"Kecilkan":"Layar penuh"} onClick={enlarge}>
               {full||expanded?<Minimize/>:<Maximize/>}
@@ -271,13 +289,14 @@ export function Landing({links}:{links:Links}) {
           <iframe src={endpoint(index)} title={units[index][0]} allowFullScreen referrerPolicy="no-referrer" onLoad={()=>setLoading(false)}/>
         </div>:
         <div className="kw-info">
-          {mode==="login"&&<form onSubmit={login}>
+          {mode==="login"&&<form onSubmit={login} method="post" action={sso}>
+            <input type="hidden" name="challenge"/>
             <label>PIN akses dashboard<input autoFocus type="password" name="pin" minLength={4} maxLength={64} required autoComplete="off" placeholder="Masukkan PIN" aria-describedby="pin-help"/></label>
             {error&&<div role="alert">{error}</div>}
             <p id="pin-help" className="kw-duration"><LockKeyhole size={15}/>Sesi berlaku 30 menit sejak masuk.</p>
             <button className="kw-btn">Buka dashboard <ArrowRight size={18}/></button></form>}
           {mode==="wait"&&<span role="status">Memeriksa akses…</span>}
-          {mode==="denied"&&<>Sesi ini tidak memiliki akses ke laporan tersebut.<button className="kw-btn" onClick={logout}>Gunakan PIN lain</button></>}
+          {mode==="denied"&&<>Sesi ini tidak memiliki akses ke laporan tersebut.{user&&<div className="kw-session"><UpdateLink sso={sso}/></div>}<button className="kw-btn" onClick={logout}>Gunakan PIN lain</button></>}
           {mode==="error"&&<>Laporan belum tersedia.<button className="kw-btn" onClick={()=>show(index)}>Coba lagi</button></>}
         </div>}
       </div>
