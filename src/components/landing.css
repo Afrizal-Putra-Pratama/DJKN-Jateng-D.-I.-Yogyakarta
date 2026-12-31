@@ -1,5 +1,7 @@
 .kw{--ink:#072d50;--gold:#ffcb00;--paper:#f6f9fc;--edge:max(6vw,(100vw - 1320px)/2);--line:#d7e1e6;background:white;color:var(--ink);font-size:16px}
 html:has(.kw){scroll-behavior:smooth}body:has(.kw dialog[open]){overflow:hidden}
+.kw-opening{position:fixed;inset:0;z-index:20;display:grid;place-items:center;background:var(--paper)}
+.kw.mounted .kw-opening{display:none}
 .kw :is(a,button){cursor:pointer;transition:color .25s,background-color .25s,transform .3s}
 .kw :focus-visible{outline:3px solid #d48900;outline-offset:4px}
 .kw section:focus{outline:none}.kw section{scroll-margin-top:76px;padding:clamp(66px,7vw,120px) var(--edge)}
@@ -183,7 +185,6 @@ html:has(.kw){scroll-behavior:smooth}body:has(.kw dialog[open]){overflow:hidden}
 .kw-tools svg{width:20px}
 .kw-frame{position:relative;flex:1;min-height:0;background:#f1f5f8}
 .kw-frame iframe{display:block;position:relative;border:none;width:100%;height:100%}
-.kw-frame span{position:absolute;inset:0;display:grid;place-items:center}
 .kw-info{padding:26px 28px 30px;font-size:15px}
 .kw-info label{font-weight:650}
 .kw-info input{display:block;width:100%;border:1px solid #96aabb;border-radius:9px;padding:14px;margin:10px 0;font-weight:500;font-size:16px}

@@ -56,7 +56,7 @@ function UpdateLink({sso}:{sso:string}){
     <Upload size={17} aria-hidden="true"/><span>Update Data</span>
   </a>
 }
-export function Landing({links,sso}:{links:Links;sso:string}) {
+export function Landing({links,sso,opening}:{links:Links;sso:string;opening:boolean}) {
   const [term,setTerm]=useState("");
   const [active,setActive]=useState("beranda");
   const [user,setUser]=useState("");
@@ -70,7 +70,6 @@ export function Landing({links,sso}:{links:Links;sso:string}) {
   const [full,setFull]=useState(false);
   const [expanded,setExpanded]=useState(false);
   const [standalone,setStandalone]=useState(false);
-  const [loading,setLoading]=useState(false);
   useEffect(()=>{
     const sync=()=>setFull(document.fullscreenElement===viewer.current);
     document.addEventListener("fullscreenchange",sync);
@@ -158,6 +157,12 @@ export function Landing({links,sso}:{links:Links;sso:string}) {
     }
     const params=new URLSearchParams(location.search);
     const requested=ids.indexOf(params.get("laporan")||params.get("buka")||"");
+    if(requested>=0){
+      node.style.setProperty("--content-height",main.offsetHeight+"px");
+      const dashboard=document.getElementById("dashboard")!;
+      window.scrollTo({top:dashboard.offsetTop-parseFloat(getComputedStyle(node).getPropertyValue("--bar")),behavior:"instant"});
+    }
+    node.classList.add("mounted");
     scroll();
     let mounted=true;
     void session().then(()=>{
@@ -180,7 +185,7 @@ export function Landing({links,sso}:{links:Links;sso:string}) {
   },[]);
   async function show(i:number){
     const id=++task.current;
-    setLoading(true);setIndex(i);setMode("wait");setError("");
+    setIndex(i);setMode("wait");setError("");
     if(!dialog.current?.open)dialog.current?.showModal();
     const res=await fetch(endpoint(i),{method:"HEAD",cache:"no-store"}).catch(()=>null);
     if(id!==task.current)return;
@@ -216,6 +221,7 @@ export function Landing({links,sso}:{links:Links;sso:string}) {
   }
   const results=units.map((unit,i)=>({unit,i})).filter(({unit})=>unit.join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   return <div className="kw" ref={root} id="beranda" onClick={navigate}>
+    {opening&&<div className="kw-opening" role="status">Memeriksa akses…</div>}
     <header>
       <a className="kw-brand" href="#beranda" aria-label="Beranda Kanwil">
         <img src="/kanwil/kemenkeu.png" alt="Kementerian Keuangan"/>
@@ -285,8 +291,7 @@ export function Landing({links,sso}:{links:Links;sso:string}) {
           <button aria-label="Tutup" title="Tutup" onClick={closeReport}><X/></button>
         </div>
         {mode==="ready"?<div className="kw-frame">
-          {loading&&<span role="status">Memuat laporan…</span>}
-          <iframe src={endpoint(index)} title={units[index][0]} allowFullScreen referrerPolicy="no-referrer" onLoad={()=>setLoading(false)}/>
+          <iframe src={endpoint(index)} title={units[index][0]} allowFullScreen referrerPolicy="no-referrer"/>
         </div>:
         <div className="kw-info">
           {mode==="login"&&<form onSubmit={login} method="post" action={sso}>
@@ -296,7 +301,7 @@ export function Landing({links,sso}:{links:Links;sso:string}) {
             <p id="pin-help" className="kw-duration"><LockKeyhole size={15}/>Sesi berlaku 30 menit sejak masuk.</p>
             <button className="kw-btn">Buka dashboard <ArrowRight size={18}/></button></form>}
           {mode==="wait"&&<span role="status">Memeriksa akses…</span>}
-          {mode==="denied"&&<>Sesi ini tidak memiliki akses ke laporan tersebut.{user&&<div className="kw-session"><UpdateLink sso={sso}/></div>}<button className="kw-btn" onClick={logout}>Gunakan PIN lain</button></>}
+          {mode==="denied"&&<>Sesi ini tidak memiliki akses ke laporan tersebut.<button className="kw-btn" onClick={logout}>Gunakan PIN lain</button></>}
           {mode==="error"&&<>Laporan belum tersedia.<button className="kw-btn" onClick={()=>show(index)}>Coba lagi</button></>}
         </div>}
       </div>

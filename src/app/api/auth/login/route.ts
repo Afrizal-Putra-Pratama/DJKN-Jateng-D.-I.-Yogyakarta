@@ -24,7 +24,6 @@ export async function GET(req:NextRequest){
   if(!verifier || !unit)return NextResponse.redirect(origin+"/#dashboard",{status:303,headers});
   const target=new URL("/",origin);
   target.searchParams.set(tab==="tab"?"laporan":"buka",unit);
-  target.hash="dashboard";
   function finish(error?:string){
     if(error)target.searchParams.set("error",error);
     const response=NextResponse.redirect(target,{status:303,headers});
